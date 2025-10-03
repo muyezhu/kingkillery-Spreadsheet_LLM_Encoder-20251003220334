@@ -6,6 +6,7 @@ from Spreadsheet_LLM_Encoder import spreadsheet_llm_encode
 import openpyxl
 import tempfile
 import os
+from io import BytesIO, StringIO
 from openpyxl.utils import get_column_letter
 from openpyxl.utils.cell import coordinate_from_string, column_index_from_string # For parsing cell/range refs
 import re # For parsing number format strings
@@ -27,6 +28,41 @@ def get_download_link(json_data, filename="spreadsheet_data.json"):
     b64 = base64.b64encode(json_str.encode()).decode()
     href = f'<a href="data:file/json;base64,{b64}" download="{filename}">Download JSON File</a>'
     return href
+
+def load_csv_with_encoding_fallback(uploaded_file):
+    """Load a CSV file with multiple encoding fallbacks.
+
+    Args:
+        uploaded_file (UploadedFile): Streamlit uploaded file object.
+
+    Returns:
+        pandas.DataFrame: DataFrame constructed from the CSV file.
+
+    Raises:
+        UnicodeDecodeError: If the file cannot be decoded with supported encodings.
+    """
+
+    file_bytes = uploaded_file.getvalue()
+    encodings_to_try = ["utf-8", "utf-8-sig", "latin1", "cp1252"]
+    last_exception = None
+
+    for encoding in encodings_to_try:
+        try:
+            return pd.read_csv(BytesIO(file_bytes), encoding=encoding)
+        except UnicodeDecodeError as exc:
+            last_exception = exc
+
+    # Fallback: replace undecodable characters to avoid crashing the app.
+    try:
+        return pd.read_csv(BytesIO(file_bytes), encoding="utf-8", encoding_errors="replace")
+    except TypeError:
+        # pandas < 1.5 does not support encoding_errors; decode manually.
+        decoded_text = file_bytes.decode("utf-8", errors="replace")
+        return pd.read_csv(StringIO(decoded_text))
+    except Exception:
+        if last_exception:
+            raise last_exception
+        raise
 
 def detect_tables_in_sheet(sheet):
     """
@@ -582,7 +618,16 @@ def main():
 
             elif file_extension == 'csv':
                 st.write("Processing CSV: Converting to temporary Excel for encoding...")
-                df = pd.read_csv(uploaded_file)
+                try:
+                    df = load_csv_with_encoding_fallback(uploaded_file)
+                except UnicodeDecodeError as exc:
+                    st.error(f"Could not decode CSV file using available encodings: {exc}")
+                    json_data = None
+                    df = None
+
+                if df is None:
+                    return
+
                 wb = openpyxl.Workbook()
                 sheet = wb.active
                 sheet.title = "Sheet1"
