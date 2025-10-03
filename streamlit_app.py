@@ -10,6 +10,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.utils.cell import coordinate_from_string, column_index_from_string # For parsing cell/range refs
 import re # For parsing number format strings
 from collections import Counter # For compression insights (value frequency) - not strictly needed for current value_counts but good for future
+import chardet  # For automatic encoding detection
 
 def get_download_link(json_data, filename="spreadsheet_data.json"):
     """
@@ -582,7 +583,45 @@ def main():
 
             elif file_extension == 'csv':
                 st.write("Processing CSV: Converting to temporary Excel for encoding...")
-                df = pd.read_csv(uploaded_file)
+                
+                # Detect file encoding automatically
+                uploaded_file.seek(0)  # Reset file pointer
+                raw_data = uploaded_file.read()
+                
+                # Use chardet to detect encoding
+                detected = chardet.detect(raw_data)
+                encoding = detected.get('encoding', 'utf-8')
+                confidence = detected.get('confidence', 0)
+                
+                # If confidence is low or encoding is None, try common encodings
+                if encoding is None or confidence < 0.7:
+                    # Try common encodings in order
+                    encodings_to_try = ['utf-8', 'latin-1', 'cp1252', 'iso-8859-1', 'utf-16']
+                    for enc in encodings_to_try:
+                        try:
+                            # Try to decode with the encoding
+                            raw_data.decode(enc)
+                            encoding = enc
+                            break
+                        except (UnicodeDecodeError, AttributeError):
+                            continue
+                    
+                    # If still no valid encoding found, use latin-1 as fallback (it can decode any byte sequence)
+                    if encoding is None:
+                        encoding = 'latin-1'
+                        st.warning("Could not reliably detect file encoding. Using Latin-1 as fallback.")
+                
+                # Read CSV with detected encoding
+                try:
+                    uploaded_file.seek(0)  # Reset file pointer
+                    df = pd.read_csv(uploaded_file, encoding=encoding)
+                    if encoding.lower() != 'utf-8':
+                        st.info(f"CSV file detected as {encoding} encoding (confidence: {confidence:.1%})")
+                except Exception as e:
+                    # Final fallback: use latin-1 which can read any byte sequence
+                    uploaded_file.seek(0)  # Reset file pointer
+                    df = pd.read_csv(uploaded_file, encoding='latin-1')
+                    st.warning(f"Error reading with detected encoding ({encoding}). Using Latin-1 as fallback.")
                 wb = openpyxl.Workbook()
                 sheet = wb.active
                 sheet.title = "Sheet1"
