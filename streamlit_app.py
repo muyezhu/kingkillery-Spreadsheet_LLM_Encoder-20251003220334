@@ -582,7 +582,15 @@ def main():
 
             elif file_extension == 'csv':
                 st.write("Processing CSV: Converting to temporary Excel for encoding...")
-                df = pd.read_csv(uploaded_file)
+                try:
+                    # Try reading with UTF-8 first
+                    df = pd.read_csv(uploaded_file, encoding='utf-8')
+                except UnicodeDecodeError:
+                    # If UTF-8 fails, rewind the file and try with latin-1
+                    st.warning("UTF-8 decoding failed. Falling back to 'latin-1' encoding.")
+                    uploaded_file.seek(0)
+                    df = pd.read_csv(uploaded_file, encoding='latin1')
+                
                 wb = openpyxl.Workbook()
                 sheet = wb.active
                 sheet.title = "Sheet1"
